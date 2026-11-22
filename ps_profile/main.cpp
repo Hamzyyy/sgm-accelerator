@@ -1,11 +1,12 @@
 #include <stdint.h>
 #include <cmath>
 #include "xil_printf.h"
-#include "xil_io.h"
 #include "xsgm_kernel.h"
 #include "xparameters.h"
 #include "xstatus.h"
 #include "xtime_l.h"
+#include "xaxicdma.h"
+#include "xil_cache.h"
 #include "sgm_config.hpp"
 #include "dataset_frames.hpp"
 
@@ -15,6 +16,8 @@
 #define LEFT_BRAM_BASE 	XPAR_AXI_BRAM_CTRL_0_S_AXI_BASEADDR
 #define RIGHT_BRAM_BASE XPAR_AXI_BRAM_CTRL_1_S_AXI_BASEADDR
 #define DISP_BRAM_BASE 	XPAR_AXI_BRAM_CTRL_2_S_AXI_BASEADDR
+
+#define FRAME_BYTES (IMG_W * IMG_H)
 
 static uint8_t median(uint8_t v[MED_WIN*MED_WIN])
 {
@@ -68,7 +71,7 @@ int main ()
 
 	double total_kitti_d1_error = 0;
 	double total_mae = 0;
-	double total_Bad1_error = 0, total_Bad3_error = 0;
+	double total_Bad3_error = 0;
 
 	uint64_t total_latency = 0;
 
@@ -81,11 +84,10 @@ int main ()
 
 	static double d1_per_frame[NUM_FRAMES];
 	static double mae_per_frame[NUM_FRAMES];
-	static double bad1_per_frame[NUM_FRAMES];
 	static double bad3_per_frame[NUM_FRAMES];
 	static uint32_t latency_per_frame[NUM_FRAMES];
 
-	static uint8_t disp_img[IMG_H][IMG_W];
+	static uint8_t disp_img[IMG_H][IMG_W] __attribute__((aligned(32)));
 	static uint8_t disp_post[IMG_H][IMG_W];
 
 	xil_printf("Starting Variant C - PL-PS SGM + median evaluation... \r\n");
@@ -102,54 +104,94 @@ int main ()
 	}
 	xil_printf("SGM driver init PASS\r\n");
 
+
+	XAxiCdma cdma;
+	XAxiCdma_Config *cdma_cfg;
+
+	cdma_cfg = XAxiCdma_LookupConfig(XPAR_AXICDMA_0_DEVICE_ID);
+
+	if(cdma_cfg == nullptr)
+	{
+		xil_printf("CDMA config failed\r\n");
+		while(1);
+	}
+	status = XAxiCdma_CfgInitialize(&cdma, cdma_cfg, cdma_cfg->BaseAddress);
+
+	if(status != XST_SUCCESS)
+	{
+		xil_printf("CDMA init failed\r\n");
+		while(1);
+	}
+
 	xil_printf("Running warm-up frame...\r\n");
 
-	for(int r = 0; r < IMG_H; ++r)
+	UINTPTR warm_left  = (UINTPTR)&left_frames[0][0][0];
+	UINTPTR warm_right = (UINTPTR)&right_frames[0][0][0];
+	UINTPTR warm_disp  = (UINTPTR)&disp_img[0][0];
+
+	/* Alignment checks */
+	if ((warm_left & 0x3) != 0 || (warm_right & 0x3) != 0 ||
+	    (warm_disp & 0x3) != 0)
 	{
-	    for(int c = 0; c < IMG_W; c += 4)
-	    {
-	        uint32_t left_word =
-	              ((uint32_t)left_frames[0][r][c + 0])
-	            | ((uint32_t)left_frames[0][r][c + 1] << 8)
-	            | ((uint32_t)left_frames[0][r][c + 2] << 16)
-	            | ((uint32_t)left_frames[0][r][c + 3] << 24);
-
-	        uint32_t right_word =
-	              ((uint32_t)right_frames[0][r][c + 0])
-	            | ((uint32_t)right_frames[0][r][c + 1] << 8)
-	            | ((uint32_t)right_frames[0][r][c + 2] << 16)
-	            | ((uint32_t)right_frames[0][r][c + 3] << 24);
-
-	        int word_idx = (r * IMG_W + c) >> 2;
-
-	        Xil_Out32(LEFT_BRAM_BASE  + word_idx * 4, left_word);
-	        Xil_Out32(RIGHT_BRAM_BASE + word_idx * 4, right_word);
-	    }
+	    xil_printf("ERROR: Warm-up DMA address not 4-byte aligned\r\n");
+	    while(1);
 	}
+
+	Xil_DCacheFlushRange(warm_left, FRAME_BYTES);
+
+	status = XAxiCdma_SimpleTransfer(&cdma,
+									warm_left,
+									LEFT_BRAM_BASE,
+									FRAME_BYTES,
+									NULL,
+									NULL);
+
+	if (status != XST_SUCCESS)
+	{
+	    xil_printf("Warm-up left DMA failed\r\n");
+	    while(1);
+	}
+	while (XAxiCdma_IsBusy(&cdma));
+
+	Xil_DCacheFlushRange(warm_right, FRAME_BYTES);
+
+	status = XAxiCdma_SimpleTransfer(&cdma,
+									warm_right,
+									RIGHT_BRAM_BASE,
+									FRAME_BYTES,
+									NULL,
+									NULL);
+
+	if (status != XST_SUCCESS)
+	{
+	    xil_printf("Warm-up right DMA failed\r\n");
+	    while(1);
+	}
+	while (XAxiCdma_IsBusy(&cdma));
+
 
 	/* Run accelerator */
 	XSgm_kernel_Start(&sgm);
-	while(!XSgm_kernel_IsDone(&sgm));
+	while (!XSgm_kernel_IsDone(&sgm));
 
-	for(int r = 0; r < IMG_H; ++r)
+	Xil_DCacheInvalidateRange(warm_disp, FRAME_BYTES);
+	status = XAxiCdma_SimpleTransfer(&cdma,
+									DISP_BRAM_BASE,
+									warm_disp,
+									FRAME_BYTES,
+									NULL,
+									NULL);
+
+	if (status != XST_SUCCESS)
 	{
-	    for(int c = 0; c < IMG_W; c += 4)
-	    {
-	        int word_idx = (r * IMG_W + c) >> 2;
-
-	        uint32_t word =
-	            Xil_In32(DISP_BRAM_BASE + word_idx * 4);
-
-	        disp_img[r][c + 0] = (uint8_t)( word        & 0xFF);
-	        disp_img[r][c + 1] = (uint8_t)((word >>  8) & 0xFF);
-	        disp_img[r][c + 2] = (uint8_t)((word >> 16) & 0xFF);
-	        disp_img[r][c + 3] = (uint8_t)((word >> 24) & 0xFF);
-	    }
+	    xil_printf("Warm-up disparity DMA failed\r\n");
+	    while(1);
 	}
-
-	median_filter(disp_img, disp_post);
+	while (XAxiCdma_IsBusy(&cdma));
+	Xil_DCacheInvalidateRange(warm_disp, FRAME_BYTES);
 
 	xil_printf("Warm-up complete\r\n");
+
 
 	for(int i = 0; i < NUM_FRAMES;++i)
 	{
@@ -169,26 +211,62 @@ XTime t0, t1;
 		XTime_GetTime(&t0);
 #endif
 
-		for(int r = 0; r < IMG_H; ++r)
+
+		UINTPTR left_src = (UINTPTR) &left_frames[i][0][0];
+		UINTPTR right_src = (UINTPTR)&right_frames[i][0][0];
+
+		if((left_src & 0x3) != 0)
 		{
-			for(int c = 0; c < IMG_W; c += 4)
-			{
-				uint32_t left_word = ((uint32_t)left_frames[i][r][c + 0])
-						| ((uint32_t)left_frames[i][r][c + 1] << 8)
-						| ((uint32_t)left_frames[i][r][c + 2] << 16)
-						| ((uint32_t)left_frames[i][r][c + 3] << 24);
-
-				uint32_t right_word = ((uint32_t)right_frames[i][r][c + 0])
-									| ((uint32_t)right_frames[i][r][c + 1] << 8)
-									| ((uint32_t)right_frames[i][r][c + 2] << 16)
-									| ((uint32_t)right_frames[i][r][c + 3] << 24);
-
-				int word_idx = (r* IMG_W + c) >> 2;
-
-				Xil_Out32(LEFT_BRAM_BASE + word_idx * 4, left_word);
-				Xil_Out32(RIGHT_BRAM_BASE + word_idx * 4, right_word);
-			}
+			xil_printf("ERROR: DMA source is not 4-byte aligned\r\n");
+			while(1);
 		}
+		Xil_DCacheFlushRange(left_src, FRAME_BYTES);
+
+		status = XAxiCdma_SimpleTransfer(&cdma,
+										left_src,
+										LEFT_BRAM_BASE,
+										FRAME_BYTES,
+										NULL,
+										NULL);
+
+		if (status != XST_SUCCESS)
+		{
+		    xil_printf("Left CDMA transfer start failed\r\n");
+		    while(1);
+		}
+
+		while (XAxiCdma_IsBusy(&cdma));
+
+
+		if ((right_src & 0x3) != 0)
+		{
+		    xil_printf("ERROR: Right DMA source is not 4-byte aligned\r\n");
+		    while(1);
+		}
+
+		Xil_DCacheFlushRange(right_src, FRAME_BYTES);
+
+		status = XAxiCdma_SimpleTransfer(
+		    &cdma,
+		    right_src,
+		    RIGHT_BRAM_BASE,
+		    FRAME_BYTES,
+		    NULL,
+		    NULL);
+
+		if (status != XST_SUCCESS)
+		{
+		    xil_printf("Right CDMA transfer start failed\r\n");
+		    while(1);
+		}
+
+		while (XAxiCdma_IsBusy(&cdma));
+
+
+
+
+
+
 #if PROFILE_STAGES
 		XTime_GetTime(&t1);
 		total_t_input += uint64_t (t1-t0);
@@ -211,20 +289,33 @@ XTime t0, t1;
 #if PROFILE_STAGES
 	XTime_GetTime(&t0);
 #endif
-	for(int r = 0; r < IMG_H; ++r)
+
+	UINTPTR disp_dst = (UINTPTR)&disp_img[0][0];
+
+	if ((disp_dst & 0x3) != 0)
 	{
-		for(int c = 0; c < IMG_W; c += 4)
-		{
-			int word_idx = (r * IMG_W + c) >> 2;
-
-			uint32_t word = Xil_In32(DISP_BRAM_BASE + word_idx * 4);
-
-			disp_img[r][c + 0] = (uint8_t)( word        & 0xFF);
-	        disp_img[r][c + 1] = (uint8_t)((word >>  8) & 0xFF);
-	        disp_img[r][c + 2] = (uint8_t)((word >> 16) & 0xFF);
-	        disp_img[r][c + 3] = (uint8_t)((word >> 24) & 0xFF);
-		}
+	    xil_printf("ERROR: Disp DMA destination is not 4-byte aligned\r\n");
+	    while(1);
 	}
+
+	Xil_DCacheInvalidateRange(disp_dst, FRAME_BYTES);
+
+	status = XAxiCdma_SimpleTransfer(&cdma,
+									DISP_BRAM_BASE,
+									disp_dst,
+									FRAME_BYTES,
+									NULL,
+									NULL);
+
+	if (status != XST_SUCCESS)
+	{
+	    xil_printf("Disp CDMA transfer start failed\r\n");
+	    while(1);
+	}
+
+	while (XAxiCdma_IsBusy(&cdma));
+	Xil_DCacheInvalidateRange(disp_dst, FRAME_BYTES);
+
 
 #if PROFILE_STAGES
 	XTime_GetTime(&t1);
@@ -273,7 +364,7 @@ XTime t0, t1;
 	int kitti_valid_count = 0;
 	int kitti_invalid_count = 0;
 
-	int bad1 = 0, bad3 = 0;
+	int bad3 = 0;
 	double sum_abs_err = 0.0;
 
 	for (int r = 0; r < IMG_H; ++r)
@@ -294,7 +385,6 @@ XTime t0, t1;
 			float err = (std::abs(est_disp - gt_disp)) / scale_x;
 
 	    	sum_abs_err += err;
-	    	if (err > 1.0f) bad1++;
 	    	if (err > 3.0f) bad3++;
 
 
@@ -310,7 +400,6 @@ XTime t0, t1;
 	}
 	double current_kitti_error = 0.0f;
 	double current_mae = 0.0f;
-	double current_bad1 = 0.0f;
 	double current_bad3= 0.0f;
 
     if(kitti_valid_count > 0)
@@ -320,11 +409,9 @@ XTime t0, t1;
     	total_kitti_d1_error += current_kitti_error;
 
     	current_mae = (sum_abs_err / kitti_valid_count);
-		current_bad1 = (100.0 * bad1 / kitti_valid_count);
 		current_bad3= (100.0 * bad3 / kitti_valid_count);
 
 		total_mae += current_mae;
-		total_Bad1_error += current_bad1;
 		total_Bad3_error +=current_bad3;
     }
     else
@@ -335,12 +422,10 @@ XTime t0, t1;
 
 	d1_per_frame[i] = current_kitti_error;
 	mae_per_frame[i] = current_mae;
-	bad1_per_frame[i] = current_bad1;
 	bad3_per_frame[i] = current_bad3;
 
     unsigned int d1_per_frame_x1000  = (unsigned int)((d1_per_frame[i] * 1000.0));
     unsigned int mae_per_frame_x1000  = (unsigned int)((mae_per_frame[i] * 1000.0));
-    unsigned int bad1_per_frame_x1000  = (unsigned int)((bad1_per_frame[i] * 1000.0));
     unsigned int bad3_per_frame_x1000  = (unsigned int)((bad3_per_frame[i] * 1000.0));
 
     if (i % 20 == 0)
@@ -348,7 +433,6 @@ XTime t0, t1;
     	xil_printf ("Frame %d, ", i);
     	xil_printf (" D1 = %u.%03u", d1_per_frame_x1000/1000, d1_per_frame_x1000%1000);
     	xil_printf (" MAE = %u.%03u", mae_per_frame_x1000/1000, mae_per_frame_x1000%1000);
-    	xil_printf (" Bad(>1) = %u.%03u", bad1_per_frame_x1000/1000, bad1_per_frame_x1000%1000);
     	xil_printf (" Bad(>3) = %u.%03u\n", bad3_per_frame_x1000/1000, bad3_per_frame_x1000%1000);
     }
 
@@ -482,9 +566,6 @@ XTime t0, t1;
 			double mean_mae = total_mae / kitti_valid_frame;
 			double mae_squared_diff_sum = 0.0;
 
-			double mean_bad1 = total_Bad1_error / kitti_valid_frame;
-			double bad1_squared_diff_sum = 0.0;
-
 			double mean_bad3 = total_Bad3_error / kitti_valid_frame;
 			double bad3_squared_diff_sum = 0.0;
 
@@ -493,32 +574,20 @@ XTime t0, t1;
 				double mae_diff = mae_per_frame[i] - mean_mae;
 				mae_squared_diff_sum += mae_diff * mae_diff;
 
-
-				double bad1_diff = bad1_per_frame[i] - mean_bad1;
-				bad1_squared_diff_sum += bad1_diff * bad1_diff;
-
-
 				double bad3_diff = bad3_per_frame[i] - mean_bad3;
 				bad3_squared_diff_sum += bad3_diff * bad3_diff;
 			}
 			double std_mae = std::sqrt(mae_squared_diff_sum / kitti_valid_frame);
-			double std_bad1 = std::sqrt(bad1_squared_diff_sum / kitti_valid_frame);
 			double std_bad3 = std::sqrt(bad3_squared_diff_sum / kitti_valid_frame);
 
 	        unsigned int mean_mae_x1000  = (unsigned int)((mean_mae * 1000.0));
 	        unsigned int std_mae_x1000  = (unsigned int)((std_mae * 1000.0));
-
-	        unsigned int mean_bad1_x1000  = (unsigned int)((mean_bad1 * 1000.0));
-	        unsigned int std_bad1_x1000  = (unsigned int)((std_bad1 * 1000.0));
 
 	        unsigned int mean_bad3_x1000  = (unsigned int)((mean_bad3 * 1000.0));
 	        unsigned int std_bad3_x1000  = (unsigned int)((std_bad3 * 1000.0));
 
 	    	xil_printf("Mean MAE = %u.%03u\r\n", mean_mae_x1000/1000, mean_mae_x1000%1000);
 	    	xil_printf("MAE Standard Deviation = %u.%03u\r\n", std_mae_x1000/1000, std_mae_x1000%1000);
-
-	    	xil_printf("Mean Bad(>1) = %u.%03u\r\n", mean_bad1_x1000/1000, mean_bad1_x1000%1000);
-	    	xil_printf("Bad(>1) Standard Deviation = %u.%03u\r\n", std_bad1_x1000/1000, std_bad1_x1000%1000);
 
 	    	xil_printf("Mean Bad(>3) = %u.%03u\r\n", mean_bad3_x1000/1000, mean_bad3_x1000%1000);
 	    	xil_printf("Bad(>3) Standard Deviation = %u.%03u\r\n", std_bad3_x1000/1000, std_bad3_x1000%1000);
