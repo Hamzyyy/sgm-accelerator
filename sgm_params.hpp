@@ -13,8 +13,8 @@ static const int COST_BITS = 6;
 using group_t = ap_uint<PAR * COST_BITS>;
 
 /* Penalties */
-const cost_t P1 = cost_t(3);
-const cost_t P2 = cost_t(15);
+const cost_t P1 = cost_t(8);
+const cost_t P2 = cost_t(14);
 
 
 typedef ap_uint<32> bram_word_t;

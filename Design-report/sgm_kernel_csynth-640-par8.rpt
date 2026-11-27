@@ -3,7 +3,7 @@
 ================================================================
 == Vitis HLS Report for 'sgm_kernel'
 ================================================================
-* Date:           Thu Nov 19 15:20:45 2026
+* Date:           Fri Nov 27 05:44:52 2026
 
 * Version:        2023.1 (Build 3854077 on May  4 2023)
 * Project:        sgm_kernel
@@ -38,7 +38,7 @@
         |                                                          |                                              |  Latency (cycles) |   Latency (absolute)  |    Interval   | Pipeline |
         |                         Instance                         |                    Module                    |   min   |   max   |    min    |    max    |  min  |  max  |   Type   |
         +----------------------------------------------------------+----------------------------------------------+---------+---------+-----------+-----------+-------+-------+----------+
-        |grp_sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_997_1_fu_1643  |sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_997_1  |     1922|     1922|  19.220 us|  19.220 us|   1922|   1922|        no|
+        |grp_sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_991_1_fu_1643  |sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_991_1  |     1922|     1922|  19.220 us|  19.220 us|   1922|   1922|        no|
         |grp_sgm_kernel_Pipeline_InitTBRowD_fu_1659                |sgm_kernel_Pipeline_InitTBRowD                |       10|       10|   0.100 us|   0.100 us|     10|     10|        no|
         |grp_process_row_fu_1669                                   |process_row                                   |    17894|    17894|   0.179 ms|   0.179 ms|  17894|  17894|  dataflow|
         +----------------------------------------------------------+----------------------------------------------+---------+---------+-----------+-----------+-------+-------+----------+
@@ -83,7 +83,7 @@
     +----------------------------------------------------------+----------------------------------------------+---------+----+------+-------+-----+
     |control_s_axi_U                                           |control_s_axi                                 |        0|   0|    36|     40|    0|
     |grp_process_row_fu_1669                                   |process_row                                   |        0|   0|  6773|  14816|    0|
-    |grp_sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_997_1_fu_1643  |sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_997_1  |        0|   0|    38|    146|    0|
+    |grp_sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_991_1_fu_1643  |sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_991_1  |        0|   0|    38|    146|    0|
     |grp_sgm_kernel_Pipeline_InitTBRowD_fu_1659                |sgm_kernel_Pipeline_InitTBRowD                |        0|   0|    11|     99|    0|
     +----------------------------------------------------------+----------------------------------------------+---------+----+------+-------+-----+
     |Total                                                     |                                              |        0|   0|  6858|  15101|    0|
@@ -120,16 +120,16 @@
     +------------------------------------------+----------+----+---+----+------------+------------+
     |               Variable Name              | Operation| DSP| FF| LUT| Bitwidth P0| Bitwidth P1|
     +------------------------------------------+----------+----+---+----+------------+------------+
-    |add_ln1027_fu_1859_p2                     |         +|   0|  0|  13|          10|           1|
+    |add_ln1021_fu_1859_p2                     |         +|   0|  0|  13|          10|           1|
     |out_r_fu_1910_p2                          |         +|   0|  0|  14|           9|           2|
     |r_2_fu_1904_p2                            |         +|   0|  0|  15|           8|           1|
-    |icmp_ln1027_fu_1853_p2                    |      icmp|   0|  0|  13|          10|          10|
-    |icmp_ln1052_fu_1898_p2                    |      icmp|   0|  0|  15|           8|           8|
-    |icmp_ln1109_fu_2754_p2                    |      icmp|   0|  0|  14|           7|           1|
+    |icmp_ln1021_fu_1853_p2                    |      icmp|   0|  0|  13|          10|          10|
+    |icmp_ln1046_fu_1898_p2                    |      icmp|   0|  0|  15|           8|           8|
+    |icmp_ln1089_fu_2754_p2                    |      icmp|   0|  0|  14|           7|           1|
     |ap_sync_grp_process_row_fu_1669_ap_done   |        or|   0|  0|   2|           1|           1|
     |ap_sync_grp_process_row_fu_1669_ap_ready  |        or|   0|  0|   2|           1|           1|
     |tbReadA_1_fu_2766_p3                      |    select|   0|  0|   2|           1|           1|
-    |xor_ln1111_fu_2760_p2                     |       xor|   0|  0|   2|           1|           2|
+    |xor_ln1091_fu_2760_p2                     |       xor|   0|  0|   2|           1|           2|
     +------------------------------------------+----------+----+---+----+------------+------------+
     |Total                                     |          |   0|  0|  92|          56|          28|
     +------------------------------------------+----------+----+---+----+------------+------------+
@@ -353,7 +353,7 @@
     |c_1_reg_3978                                                           |  10|   0|   10|          0|
     |c_fu_94                                                                |  10|   0|   10|          0|
     |grp_process_row_fu_1669_ap_start_reg                                   |   1|   0|    1|          0|
-    |grp_sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_997_1_fu_1643_ap_start_reg  |   1|   0|    1|          0|
+    |grp_sgm_kernel_Pipeline_InitBuf_VITIS_LOOP_991_1_fu_1643_ap_start_reg  |   1|   0|    1|          0|
     |grp_sgm_kernel_Pipeline_InitTBRowD_fu_1659_ap_start_reg                |   1|   0|    1|          0|
     |leftWin_16_fu_706                                                      |   8|   0|    8|          0|
     |leftWin_16_load_reg_4430                                               |   8|   0|    8|          0|
